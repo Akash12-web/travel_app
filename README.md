@@ -64,39 +64,142 @@ c:\SAI\JatayuvAI\
 
 ## 🛠️ Local Startup Instructions
 
+### 0. Clone the Repository
+To get started, clone the repository to your local machine:
+
+```bash
+# Clone the repository
+git clone https://github.com/your-username/JatayuvAI.git
+cd JatayuvAI
+```
+
+**Note**: Replace `your-username` with your actual GitHub username or the appropriate repository URL.
+
 ### 1. Prerequisite Setup
-Ensure you have Python 3.10+ installed. Clone or copy this directory:
+Ensure you have **Python 3.10+** and **Git** installed. Set up the project environment:
+
 ```bash
 # Create a virtual environment
 python -m venv venv
+
+# Activate virtual environment
+# On Windows (PowerShell):
+venv\Scripts\Activate.ps1
+# On Windows (CMD):
 venv\Scripts\activate
+# On macOS/Linux:
+source venv/bin/activate
 
 # Install dependencies
 pip install -r requirements.txt
 ```
 
-### 2. Run Unit Tests
-To verify all algorithms, nodes, and schemas are 100% mathematically sound:
+### 2. Environment Configuration
+Create a `.env` file in the project root with your API keys and database configuration:
+
 ```bash
-pytest -v
+# Copy the example environment file (if available)
+cp .env.example .env
+
+# OR create manually and add your configuration:
+GEMINI_API_KEY=your_gemini_api_key
+GOOGLE_MAPS_API_KEY=your_google_maps_api_key
+REDIS_URL=redis://localhost:6379
+DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/jatayuvai
 ```
 
-### 3. Launch Development Server
+**Note**: The application works with mock data if API keys are not provided.
+
+### 3. Run Unit Tests
+To verify all algorithms, nodes, and schemas are 100% mathematically sound:
+
+```bash
+# Run all tests
+pytest -v
+
+# Run specific test file
+pytest tests/test_optimizers.py -v
+pytest tests/test_nodes.py -v
+```
+
+### 4. Launch Development Server
+Start the FastAPI development server:
+
 ```bash
 uvicorn app.main:app --reload --port 8000
 ```
-Open [http://localhost:8000/docs](http://localhost:8000/docs) in your browser to view the interactive FastAPI Swagger documentation.
+
+Open [http://localhost:8000/docs](http://localhost:8000/docs) in your browser to view the interactive **Swagger API documentation**.
+
+Test the endpoints directly from the Swagger UI or use `curl`:
+
+```bash
+# Test the structured plan endpoint
+curl -X POST "http://localhost:8000/api/v1/plan" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source_location": "Hyderabad",
+    "destination": "Goa",
+    "number_of_days": 5,
+    "number_of_travelers": 2,
+    "budget": 50000.0,
+    "travel_preferences": ["beach", "historic"],
+    "travel_mode_preferences": ["flight"],
+    "hotel_preferences": ["3-star", "pool"],
+    "food_preferences": ["seafood", "local-street-food"]
+  }'
+```
+
+### 5. Frontend Setup (Optional)
+To run the React frontend locally:
+
+```bash
+# Navigate to frontend directory
+cd frontend
+
+# Install dependencies
+npm install
+
+# Start development server
+npm run dev
+```
+
+The frontend will be available at `http://localhost:5173` (or the port shown in the terminal).
 
 ---
 
 ## 🐳 Docker Deployment (Production-Ready)
 
 To launch the complete infrastructure including PostgreSQL database, Redis caching cluster, and the FastAPI application in Docker:
+
+### Prerequisites
+- Docker and Docker Compose installed on your system
+- `.env` file configured with required API keys (optional for mock mode)
+
+### Steps
 ```bash
-# Build and run containers
+# Clone and navigate to project
+git clone https://github.com/your-username/JatayuvAI.git
+cd JatayuvAI
+
+# Build and run all containers
 docker-compose up --build
 ```
-The FastAPI backend will bind automatically to `http://localhost:8000`.
+
+### Access the Application
+- **Backend API**: [http://localhost:8000](http://localhost:8000)
+- **Swagger Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
+- **PostgreSQL Database**: `localhost:5432` (credentials in `.env`)
+- **Redis Cache**: `localhost:6379`
+
+### Stop the Containers
+```bash
+# Stop running containers
+docker-compose down
+
+# Stop and remove volumes
+docker-compose down -v
+```
 
 ---
 
