@@ -1,5 +1,6 @@
 import json
 import logging
+import uuid
 from typing import Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
@@ -10,6 +11,7 @@ from app.schemas.response import TravelPlannerResponse
 from app.schemas.state import TravelState
 from app.graphs.workflow import travel_graph
 from app.cache.redis_client import cache_manager
+from app.config.settings import settings
 from app.db.session import get_db
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,10 @@ def _generate_cache_key(req: TravelPlannerRequest) -> str:
     src = req.source_location.strip().lower().replace(" ", "_")
     dst = req.destination.strip().lower().replace(" ", "_")
     return f"plan:{src}:{dst}:{req.number_of_days}:{req.number_of_travelers}:{int(req.budget)}"
+
+
+def _new_run_id() -> str:
+    return uuid.uuid4().hex
 
 
 @router.post(
@@ -58,6 +64,7 @@ async def generate_structured_plan(
     # 2. Initialize Graph State and Execute LangGraph Workflow
     initial_state: TravelState = {
         "user_input": payload,
+        "workflow_run_id": _new_run_id(),
         "errors": []
     }
 
@@ -82,7 +89,7 @@ async def generate_structured_plan(
         # 3. Store in Cache (1 hour expiration)
         try:
             serialized = final_response.model_dump_json()
-            await cache_manager.set(cache_key, serialized, expire_seconds=3600)
+            await cache_manager.set(cache_key, serialized, expire_seconds=settings.PLAN_CACHE_TTL_SECONDS)
             logger.info(f"Cached successfully under key: {cache_key}")
         except Exception as e:
             logger.warning(f"Failed to cache result: {str(e)}")
@@ -135,6 +142,7 @@ async def generate_conversational_plan(
     # Initialize Graph State with conversational query (Intent node will trigger)
     initial_state: TravelState = {
         "user_input": payload.query,
+        "workflow_run_id": _new_run_id(),
         "errors": []
     }
 
@@ -157,7 +165,7 @@ async def generate_conversational_plan(
 
         # Cache outcome under textual key
         try:
-            await cache_manager.set(cache_key, final_response.model_dump_json(), expire_seconds=1800)
+            await cache_manager.set(cache_key, final_response.model_dump_json(), expire_seconds=settings.PLAN_CACHE_TTL_SECONDS)
         except Exception as e:
             logger.warning(f"Failed to cache conversational response: {str(e)}")
 

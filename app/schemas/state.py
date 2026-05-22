@@ -57,6 +57,7 @@ class RestaurantPlace(BaseModel):
 class TravelState(TypedDict, total=False):
     # Inputs
     user_input: TravelPlannerRequest
+    workflow_run_id: str
     
     # Resolved geographic details
     source_coords: Coordinates
@@ -69,6 +70,8 @@ class TravelState(TypedDict, total=False):
     hotels: List[HotelPlace]
     food_places: List[RestaurantPlace]
     weather: Dict[str, Any]
+    ranking_summary: Dict[str, Any]
+    token_guardrail_summary: Dict[str, Any]
     
     # Algorithmic step outcomes
     budget_breakdown: BudgetBreakdown

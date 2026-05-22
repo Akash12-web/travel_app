@@ -1,8 +1,9 @@
 import pytest
 from app.optimizers.budget import BudgetOptimizer
+from app.optimizers.recommendation import RecommendationScoringEngine
 from app.optimizers.route import RouteOptimizer
 from app.optimizers.stay import StayOptimizer
-from app.schemas.state import AttractionPlace, HotelPlace
+from app.schemas.state import AttractionPlace, Coordinates, HotelPlace
 
 
 def test_budget_optimizer():
@@ -116,3 +117,38 @@ def test_stay_optimizer():
     assert len(stay_plan_shift.hotel_recommendations) == 2
     assert stay_plan_shift.hotel_recommendations[0].image_url == "http://example.com/north.jpg"
     assert stay_plan_shift.hotel_recommendations[1].image_url == "http://example.com/south.jpg"
+
+
+def test_recommendation_scoring_engine_prefers_rating_proximity_and_preferences():
+    engine = RecommendationScoringEngine()
+    destination = Coordinates(lat=15.50, lng=73.75)
+    places = [
+        AttractionPlace(
+            name="Generic Far Landmark",
+            lat=16.5,
+            lng=74.5,
+            rating=4.9,
+            types=["landmark"],
+        ),
+        AttractionPlace(
+            name="Calangute Beach Adventure Hub",
+            lat=15.51,
+            lng=73.75,
+            rating=4.4,
+            types=["beach", "adventure"],
+        ),
+        AttractionPlace(
+            name="Nearby Low Rated Stop",
+            lat=15.50,
+            lng=73.76,
+            rating=3.2,
+            types=["shopping"],
+        ),
+    ]
+
+    ranked = engine.rank_attractions(places, destination, ["beach adventure"], limit=2)
+
+    assert [place.name for place in ranked] == [
+        "Calangute Beach Adventure Hub",
+        "Nearby Low Rated Stop",
+    ]

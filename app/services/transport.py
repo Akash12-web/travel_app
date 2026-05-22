@@ -8,7 +8,8 @@ SPEEDS = {
     "flight": 750.0,
     "train": 65.0,
     "bus": 50.0,
-    "self-drive": 60.0
+    "self-drive": 60.0,
+    "local-transit": 28.0
 }
 
 # Fare rates (price per km in INR per traveler)
@@ -16,7 +17,8 @@ FARE_RATES = {
     "flight": 6.5,
     "train": 2.0,
     "bus": 1.5,
-    "self-drive": 10.0  # fuel/car charge cost (total, not per person)
+    "self-drive": 10.0,  # fuel/car charge cost (total, not per person)
+    "local-transit": 0.8
 }
 
 
@@ -49,18 +51,10 @@ class TransportService:
         outbound = []
         inbound = []
         
-        # Choose modes based on distance
-        eligible_modes = []
-        if route_distance_km > 600:
-            eligible_modes = ["flight", "train"]
-        elif 150 < route_distance_km <= 600:
-            eligible_modes = ["train", "bus", "self-drive"]
-        else:
-            eligible_modes = ["bus", "self-drive"]
-            
-        # Overwrite with user preferences if there are overlapping eligible modes, or append preferred modes
-        user_filter = [m.lower() for m in preferred_modes if m.lower() in SPEEDS]
-        modes_to_evaluate = user_filter if user_filter else eligible_modes
+        eligible_modes = self._eligible_modes(route_distance_km)
+        user_filter = self._normalize_preferred_modes(preferred_modes)
+        preferred_eligible = [mode for mode in user_filter if mode in eligible_modes]
+        modes_to_evaluate = preferred_eligible or user_filter or eligible_modes
         
         for mode in modes_to_evaluate:
             # 1. Outbound Details
@@ -95,6 +89,8 @@ class TransportService:
                 reason = "Cost-effective option with beautiful scenery along the route."
             elif mode == "self-drive":
                 reason = "Flexible option allowing custom breaks and luggage convenience."
+            elif mode == "local-transit":
+                reason = "Lowest-cost local transit option for short hops and city connections."
 
             outbound.append(TransportSuggestion(
                 mode=mode,
@@ -122,6 +118,33 @@ class TransportService:
             "return": inbound
         }
 
+    def _eligible_modes(self, route_distance_km: float) -> List[str]:
+        if route_distance_km > 600:
+            return ["flight", "train"]
+        if 150 < route_distance_km <= 600:
+            return ["train", "bus", "self-drive"]
+        if route_distance_km <= 60:
+            return ["local-transit", "bus", "self-drive"]
+        return ["bus", "self-drive"]
+
+    def _normalize_preferred_modes(self, preferred_modes: List[str]) -> List[str]:
+        aliases = {
+            "car": "self-drive",
+            "drive": "self-drive",
+            "self drive": "self-drive",
+            "local": "local-transit",
+            "metro": "local-transit",
+            "cab": "local-transit",
+            "taxi": "local-transit",
+        }
+        normalized = []
+        for mode in preferred_modes:
+            key = mode.strip().lower().replace("_", "-")
+            key = aliases.get(key, key)
+            if key in SPEEDS and key not in normalized:
+                normalized.append(key)
+        return normalized
+
     def _get_carrier(self, mode: str, src: str, dest: str) -> List[str]:
         """Provides contextually sound carrier names based on transport mode."""
         if mode == "flight":
@@ -130,6 +153,8 @@ class TransportService:
             return ["Indian Railways (AC Express)", "Indian Railways (Superfast)"]
         elif mode == "bus":
             return ["KSRTC Premium Sleeper", "RedBus Private Operator"]
+        elif mode == "local-transit":
+            return ["Metro / Local Taxi Aggregator", "Metro / Local Taxi Aggregator"]
         else:
             return ["Self-Drive Rental", "Self-Drive Rental"]
 

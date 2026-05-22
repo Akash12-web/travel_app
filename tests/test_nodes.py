@@ -140,6 +140,70 @@ async def test_budget_engine_node():
     assert abs(total - 40000.0) < 1e-9
 
 
+async def test_ranking_filter_node_caps_candidates_before_llm():
+    from app.graphs.nodes import ranking_filter_node
+    from app.schemas.state import AttractionPlace, HotelPlace, RestaurantPlace
+
+    payload = TravelPlannerRequest(
+        source_location="Hyderabad",
+        destination="Goa",
+        number_of_days=3,
+        number_of_travelers=2,
+        budget=50000.0,
+        travel_preferences=["beach"],
+        hotel_preferences=["resort"],
+        food_preferences=["seafood"],
+    )
+    state: TravelState = {
+        "user_input": payload,
+        "destination_coords": Coordinates(lat=15.50, lng=73.75),
+        "attractions": [
+            AttractionPlace(name=f"Beach {i}", lat=15.50, lng=73.75, rating=4.0 + (i / 100))
+            for i in range(14)
+        ],
+        "hotels": [
+            HotelPlace(name=f"Resort {i}", lat=15.50, lng=73.75, rating=4.0 + (i / 100))
+            for i in range(10)
+        ],
+        "food_places": [
+            RestaurantPlace(name=f"Seafood {i}", lat=15.50, lng=73.75, rating=4.0 + (i / 100))
+            for i in range(10)
+        ],
+        "errors": [],
+    }
+
+    result = await ranking_filter_node(state)
+
+    assert len(result["attractions"]) == 10
+    assert len(result["hotels"]) == 8
+    assert len(result["food_places"]) == 8
+    assert result["ranking_summary"]["attractions_before"] == 14
+
+
+async def test_token_budget_validator_node_trims_context():
+    from app.graphs.nodes import token_budget_validator_node
+    from app.schemas.state import AttractionPlace, HotelPlace, RestaurantPlace
+
+    attractions = [
+        AttractionPlace(name=f"Attraction {i}", lat=15.0, lng=73.0, rating=4.0)
+        for i in range(12)
+    ]
+    state: TravelState = {
+        "attractions": attractions,
+        "hotels": [HotelPlace(name=f"Hotel {i}", lat=15.0, lng=73.0) for i in range(9)],
+        "food_places": [RestaurantPlace(name=f"Food {i}", lat=15.0, lng=73.0) for i in range(9)],
+        "optimized_routes": [{"day": 1, "attractions": attractions, "centroid": (15.0, 73.0)}],
+        "errors": [],
+    }
+
+    result = await token_budget_validator_node(state)
+
+    assert len(result["attractions"]) == 10
+    assert len(result["hotels"]) == 8
+    assert len(result["food_places"]) == 8
+    assert len(result["optimized_routes"][0]["attractions"]) == 10
+
+
 async def test_itinerary_generator_node():
     """Verifies that itinerary generator populates coordinate mapping, images, costs, opening hours, and transit info."""
     from app.graphs.nodes import itinerary_generator_node

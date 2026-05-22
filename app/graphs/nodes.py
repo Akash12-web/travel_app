@@ -17,6 +17,8 @@ from app.services import maps_service, weather_service, transport_service, llm_s
 from app.optimizers.budget import BudgetOptimizer
 from app.optimizers.route import RouteOptimizer
 from app.optimizers.stay import StayOptimizer
+from app.optimizers.recommendation import RecommendationScoringEngine
+from app.services.token_guardrails import token_budget_validator
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +26,7 @@ logger = logging.getLogger(__name__)
 budget_opt = BudgetOptimizer()
 route_opt = RouteOptimizer()
 stay_opt = StayOptimizer()
+ranking_engine = RecommendationScoringEngine()
 
 
 async def intent_parser_node(state: TravelState) -> Dict[str, Any]:
@@ -240,6 +243,56 @@ async def weather_node(state: TravelState) -> Dict[str, Any]:
         return {"weather": {}}
 
 
+async def ranking_filter_node(state: TravelState) -> Dict[str, Any]:
+    """Ranks/filter fetched candidates before downstream optimizers and LLM usage."""
+    logger.info("--- ENTERING RANKING/FILTERING NODE ---")
+    user_input: TravelPlannerRequest = state.get("user_input")
+    dest_coords: Coordinates = state.get("destination_coords")
+    errors = state.get("errors", [])
+
+    if errors:
+        return {}
+
+    attractions = state.get("attractions", [])
+    hotels = state.get("hotels", [])
+    food_places = state.get("food_places", [])
+
+    ranked_attractions = ranking_engine.rank_attractions(
+        attractions,
+        dest_coords,
+        user_input.travel_preferences,
+        limit=10,
+    )
+    ranked_hotels = ranking_engine.rank_hotels(
+        hotels,
+        dest_coords,
+        user_input.hotel_preferences,
+        limit=8,
+    )
+    ranked_food = ranking_engine.rank_restaurants(
+        food_places,
+        dest_coords,
+        user_input.food_preferences,
+        limit=8,
+    )
+
+    summary = {
+        "attractions_before": len(attractions),
+        "attractions_after": len(ranked_attractions),
+        "hotels_before": len(hotels),
+        "hotels_after": len(ranked_hotels),
+        "restaurants_before": len(food_places),
+        "restaurants_after": len(ranked_food),
+    }
+    logger.info("Ranking/filtering complete: %s", summary)
+    return {
+        "attractions": ranked_attractions,
+        "hotels": ranked_hotels,
+        "food_places": ranked_food,
+        "ranking_summary": summary,
+    }
+
+
 async def budget_engine_node(state: TravelState) -> Dict[str, Any]:
     """Runs deterministic budget calculations."""
     logger.info("--- ENTERING BUDGET ENGINE NODE ---")
@@ -307,6 +360,22 @@ async def stay_optimizer_node(state: TravelState) -> Dict[str, Any]:
     )
     logger.info("Stay shifting & hotels matched.")
     return {"stay_plan": stay_plan}
+
+
+async def token_budget_validator_node(state: TravelState) -> Dict[str, Any]:
+    """Ensures itinerary generation receives compact, bounded context."""
+    logger.info("--- ENTERING TOKEN BUDGET VALIDATOR NODE ---")
+    errors = state.get("errors", [])
+
+    if errors:
+        return {}
+
+    return token_budget_validator.trim_context(
+        attractions=state.get("attractions", []),
+        hotels=state.get("hotels", []),
+        restaurants=state.get("food_places", []),
+        optimized_routes=state.get("optimized_routes", []),
+    )
 
 
 async def itinerary_generator_node(state: TravelState) -> Dict[str, Any]:

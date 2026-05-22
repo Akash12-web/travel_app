@@ -1,8 +1,12 @@
 import httpx
 import logging
+import hashlib
+import json
 from typing import List, Dict, Any, Tuple, Optional
 from app.config.settings import settings
 from app.schemas.state import Coordinates, AttractionPlace, HotelPlace, RestaurantPlace
+from app.cache.redis_client import cache_manager
+from app.utils.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -921,6 +925,32 @@ class GoogleMapsService:
         self.api_key = settings.GOOGLE_MAPS_API_KEY
         self.client = httpx.AsyncClient()
 
+    def _cache_key(self, namespace: str, payload: Dict[str, Any]) -> str:
+        stable = json.dumps(payload, sort_keys=True, default=str)
+        digest = hashlib.sha256(stable.encode("utf-8")).hexdigest()[:24]
+        return f"google:{namespace}:{digest}"
+
+    async def _get_cached_json(self, key: str) -> Optional[Any]:
+        raw = await cache_manager.get(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("Invalid cache payload for key=%s", key)
+            return None
+
+    async def _set_cached_json(self, key: str, value: Any) -> None:
+        await cache_manager.set(key, value, expire_seconds=settings.EXTERNAL_API_CACHE_TTL_SECONDS)
+
+    async def _get_json_with_retry(self, url: str, params: Dict[str, Any], operation_name: str) -> Dict[str, Any]:
+        async def _request() -> Dict[str, Any]:
+            response = await self.client.get(url, params=params, timeout=10.0)
+            response.raise_for_status()
+            return response.json()
+
+        return await retry_async(_request, operation_name=operation_name)
+
     def _is_high_altitude(self, destination: Optional[str]) -> bool:
         """Helper to check if destination is in a high-altitude / remote mountain region."""
         if not destination:
@@ -1000,11 +1030,17 @@ class GoogleMapsService:
             
         url = "https://maps.googleapis.com/maps/api/elevation/json"
         params = {"locations": f"{coords.lat},{coords.lng}", "key": self.api_key}
+        cache_key = self._cache_key("elevation", {"lat": coords.lat, "lng": coords.lng, "destination": destination})
+        cached = await self._get_cached_json(cache_key)
+        if cached is not None:
+            return float(cached)
+
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
-            data = response.json()
+            data = await self._get_json_with_retry(url, params, "google_elevation")
             if data.get("status") == "OK" and data.get("results"):
-                return data["results"][0]["elevation"]
+                elevation = data["results"][0]["elevation"]
+                await self._set_cached_json(cache_key, elevation)
+                return elevation
         except Exception as e:
             logger.error(f"Elevation API error: {str(e)}")
             
@@ -1029,13 +1065,18 @@ class GoogleMapsService:
 
         url = "https://maps.googleapis.com/maps/api/geocode/json"
         params = {"address": location_name, "key": self.api_key}
+        cache_key = self._cache_key("geocode", {"location": location_name})
+        cached = await self._get_cached_json(cache_key)
+        if cached:
+            return Coordinates(**cached)
         
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
-            data = response.json()
+            data = await self._get_json_with_retry(url, params, "google_geocode")
             if data.get("status") == "OK" and data.get("results"):
                 loc = data["results"][0]["geometry"]["location"]
-                return Coordinates(lat=loc["lat"], lng=loc["lng"])
+                coords = Coordinates(lat=loc["lat"], lng=loc["lng"])
+                await self._set_cached_json(cache_key, coords)
+                return coords
             logger.warning(f"Geocode API returned status: {data.get('status')}. Using fallback.")
         except Exception as e:
             logger.error(f"Geocode error: {str(e)}. Using fallback.")
@@ -1105,10 +1146,16 @@ class GoogleMapsService:
             "radius": "20000",
             "key": self.api_key
         }
+        cache_key = self._cache_key(
+            "attractions",
+            {"destination": destination, "lat": coords.lat, "lng": coords.lng, "preferences": preferences},
+        )
+        cached = await self._get_cached_json(cache_key)
+        if cached:
+            return [AttractionPlace(**place) for place in cached]
         
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
-            data = response.json()
+            data = await self._get_json_with_retry(url, params, "google_places_attractions")
             places = []
             if data.get("status") in ("OK", "ZERO_RESULTS"):
                 for result in data.get("results", [])[:10]: # Cap at 10 to limit token usage and keep high quality
@@ -1132,6 +1179,7 @@ class GoogleMapsService:
                         estimated_cost=0.0,  # General fallback
                         opening_hours="9:00 AM - 6:00 PM"
                     ))
+                await self._set_cached_json(cache_key, places)
                 return places
             logger.warning(f"Places API status: {data.get('status')}")
         except Exception as e:
@@ -1179,10 +1227,16 @@ class GoogleMapsService:
             "radius": "15000",
             "key": self.api_key
         }
+        cache_key = self._cache_key(
+            "hotels",
+            {"destination": destination, "lat": coords.lat, "lng": coords.lng, "hotel_class": hotel_class},
+        )
+        cached = await self._get_cached_json(cache_key)
+        if cached:
+            return [HotelPlace(**hotel) for hotel in cached]
 
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
-            data = response.json()
+            data = await self._get_json_with_retry(url, params, "google_places_hotels")
             hotels = []
             if data.get("status") in ("OK", "ZERO_RESULTS"):
                 for result in data.get("results", [])[:6]:
@@ -1204,6 +1258,7 @@ class GoogleMapsService:
                         description=f"Highly rated accommodation option in {destination}.",
                         image_url=photo_url
                     ))
+                await self._set_cached_json(cache_key, hotels)
                 return hotels
         except Exception as e:
             logger.error(f"Error fetching hotels: {str(e)}")
@@ -1216,7 +1271,7 @@ class GoogleMapsService:
         if not self.api_key:
             if mock_key:
                 return [RestaurantPlace(**rest) for rest in MOCK_DATASETS[mock_key]["restaurants"]]
-            return [RestaurantPlace(**rest) for hotel in MOCK_DATASETS["goa"]["restaurants"]]
+            return [RestaurantPlace(**rest) for rest in MOCK_DATASETS["goa"]["restaurants"]]
 
         url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
         lower_dest = destination.lower()
@@ -1250,10 +1305,16 @@ class GoogleMapsService:
             "radius": "15000",
             "key": self.api_key
         }
+        cache_key = self._cache_key(
+            "restaurants",
+            {"destination": destination, "lat": coords.lat, "lng": coords.lng, "food_preferences": food_preferences},
+        )
+        cached = await self._get_cached_json(cache_key)
+        if cached:
+            return [RestaurantPlace(**rest) for rest in cached]
 
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
-            data = response.json()
+            data = await self._get_json_with_retry(url, params, "google_places_restaurants")
             rests = []
             if data.get("status") in ("OK", "ZERO_RESULTS"):
                 for result in data.get("results", [])[:6]:
@@ -1276,6 +1337,7 @@ class GoogleMapsService:
                         description=f"Recommended dining experience offering great local food.",
                         image_url=photo_url
                     ))
+                await self._set_cached_json(cache_key, rests)
                 return rests
         except Exception as e:
             logger.error(f"Error fetching restaurants: {str(e)}")
@@ -1314,10 +1376,16 @@ class GoogleMapsService:
             "destinations": f"{destination[0]},{destination[1]}",
             "key": self.api_key
         }
+        cache_key = self._cache_key(
+            "distance_matrix",
+            {"origin": origin, "destination": destination, "destination_name": destination_name},
+        )
+        cached = await self._get_cached_json(cache_key)
+        if cached:
+            return float(cached["distance_km"]), float(cached["duration_hours"])
 
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
-            data = response.json()
+            data = await self._get_json_with_retry(url, params, "google_distance_matrix")
             if data.get("status") == "OK" and data["rows"][0]["elements"][0]["status"] == "OK":
                 elem = data["rows"][0]["elements"][0]
                 dist_km = elem["distance"]["value"] / 1000.0
@@ -1329,6 +1397,10 @@ class GoogleMapsService:
                         duration_hours = dist_km / 35.0
                 elif is_mountain:
                     duration_hours *= 1.6
+                await self._set_cached_json(
+                    cache_key,
+                    {"distance_km": dist_km, "duration_hours": duration_hours},
+                )
                 return dist_km, duration_hours
         except Exception as e:
             logger.error(f"Distance matrix calculation failed: {str(e)}")

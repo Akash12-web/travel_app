@@ -5,6 +5,7 @@ from app.config.settings import settings
 from app.schemas.request import TravelPlannerRequest
 from app.schemas.response import FoodRecommendation, DailyItinerary, RouteItem, TravelTips
 from app.schemas.state import AttractionPlace, RestaurantPlace
+from app.services.token_guardrails import token_budget_validator, estimate_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ class LLMService:
 
     async def get_structured_output(self, prompt: str, response_model: Type[T]) -> T:
         """Fetches structured outputs from Gemini using Pydantic schemas, with mock fallbacks."""
+        token_budget_validator.ensure_prompt_budget(prompt, response_model.__name__)
+
         if not self.has_key:
             return self._generate_mock_structured(prompt, response_model)
 
@@ -147,6 +150,15 @@ class LLMService:
         1. A brief 2-sentence description for each attraction name key.
         2. Curated food recommendations for the restaurants listed, specifying their famous dishes and descriptions.
         """
+        logger.info(
+            "itinerary_llm_prompt_budget",
+            extra={
+                "day": day_num,
+                "estimated_tokens": estimate_tokens(prompt),
+                "attractions": len(places),
+                "restaurants": len(restaurants),
+            },
+        )
 
         try:
             result = await self.get_structured_output(prompt, DailyDescriptions)

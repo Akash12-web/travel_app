@@ -86,6 +86,7 @@ dump.rdb
 .dockerignore
 
 # Temporary files
+.pdf_pages/
 *.tmp
 *.bak
 *.swp

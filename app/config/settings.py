@@ -17,6 +17,16 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/travel_planner"
 
+    # Production guardrails
+    STATE_CHECKPOINT_TTL_SECONDS: int = 86400
+    EXTERNAL_API_CACHE_TTL_SECONDS: int = 21600
+    PLAN_CACHE_TTL_SECONDS: int = 3600
+    MAX_LLM_PROMPT_TOKENS: int = 20000
+    MAX_ATTRACTIONS_FOR_LLM: int = 10
+    MAX_HOTELS_FOR_STAY: int = 8
+    MAX_RESTAURANTS_FOR_LLM: int = 8
+    SLOW_NODE_THRESHOLD_MS: int = 2500
+
     # Configuration loading details
     model_config = SettingsConfigDict(
         env_file=".env",

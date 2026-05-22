@@ -1,7 +1,11 @@
 import httpx
 import logging
+import hashlib
+import json
 from typing import Dict, Any
 from app.config.settings import settings
+from app.cache.redis_client import cache_manager
+from app.utils.retry import retry_async
 
 logger = logging.getLogger(__name__)
 
@@ -10,6 +14,13 @@ class WeatherService:
     def __init__(self):
         self.api_key = settings.WEATHER_API_KEY
         self.client = httpx.AsyncClient()
+
+    def _cache_key(self, destination: str, lat: float, lng: float, days: int) -> str:
+        payload = json.dumps(
+            {"destination": destination, "lat": lat, "lng": lng, "days": days},
+            sort_keys=True,
+        )
+        return f"weather:forecast:{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:24]}"
 
     async def get_forecast(self, destination: str, lat: float, lng: float, days: int) -> Dict[str, Any]:
         """Fetches weather metrics and packs a clear description and packing advisory."""
@@ -50,9 +61,16 @@ class WeatherService:
             "units": "metric",
             "cnt": days * 8  # 8 points per day (3-hour intervals)
         }
+        cache_key = self._cache_key(destination, lat, lng, days)
+        cached = await cache_manager.get(cache_key)
+        if cached:
+            return json.loads(cached)
 
         try:
-            response = await self.client.get(url, params=params, timeout=10.0)
+            async def _request():
+                return await self.client.get(url, params=params, timeout=10.0)
+
+            response = await retry_async(_request, operation_name="openweather_forecast")
             if response.status_code == 200:
                 data = response.json()
                 temps = [item["main"]["temp"] for item in data["list"]]
@@ -71,13 +89,15 @@ class WeatherService:
                 else:
                     advisory += " Very comfortable weather; pack standard leisure wear."
                 
-                return {
+                forecast = {
                     "temperature_range": f"{min_temp}°C - {max_temp}°C",
                     "condition": most_frequent_condition,
                     "advisory": advisory,
                     "uv_index": "Moderate",
                     "precipitation_probability": "20%"
                 }
+                await cache_manager.set(cache_key, forecast, expire_seconds=settings.EXTERNAL_API_CACHE_TTL_SECONDS)
+                return forecast
         except Exception as e:
             logger.error(f"Weather API failed: {str(e)}. Using fallback.")
 
