@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: jatayuvai-travel-planner
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO

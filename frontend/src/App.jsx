@@ -31,7 +31,10 @@ export default function App() {
     food_preferences: 'gourmet restaurants, wine-pairing'
   });
 
-  const backendUrl = 'http://localhost:8000';
+  const backendUrl = (
+    import.meta.env.VITE_API_BASE_URL ||
+    (import.meta.env.DEV ? 'http://localhost:8000' : '')
+  ).replace(/\/$/, '');
 
   const handleStructuredChange = (e) => {
     const { name, value } = e.target;

@@ -1,7 +1,8 @@
 import logging
+from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config.settings import settings
@@ -13,6 +14,24 @@ from app.services import maps_service, weather_service
 # Initialize Logging
 setup_logging()
 logger = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+INDEX_FILE = STATIC_DIR / "index.html"
+
+
+async def _health_payload():
+    cache_active = await cache_manager.ping()
+    return {
+        "status": "healthy",
+        "service": "JatayuvAI Travel Planner Engine",
+        "version": "1.0.0",
+        "environment": settings.ENV,
+        "features": {
+            "caching": "Redis (Active)" if cache_active else "In-Memory (Resilient Fallback)",
+            "llm": "Gemini 2.5 Flash (Active)" if settings.GEMINI_API_KEY else "Mock Engine (Fallbacks Active)",
+            "maps": "Google Maps (Active)" if settings.GOOGLE_MAPS_API_KEY else "Mock Geocoder (Active)"
+        }
+    }
 
 
 @asynccontextmanager
@@ -67,21 +86,32 @@ app.add_middleware(
 app.include_router(api_router)
 
 
-@app.get("/", tags=["Health Check"])
-async def root_health_check():
+@app.get("/api/health", tags=["Health Check"])
+async def api_health_check():
     """Simple API status and health check metric."""
-    cache_active = await cache_manager.ping()
-    return {
-        "status": "healthy",
-        "service": "JatayuvAI Travel Planner Engine",
-        "version": "1.0.0",
-        "environment": settings.ENV,
-        "features": {
-            "caching": "Redis (Active)" if cache_active else "In-Memory (Resilient Fallback)",
-            "llm": "Gemini 1.5 Flash (Active)" if settings.GEMINI_API_KEY else "Mock Engine (Fallbacks Active)",
-            "maps": "Google Maps (Active)" if settings.GOOGLE_MAPS_API_KEY else "Mock Geocoder (Active)"
-        }
-    }
+    return await _health_payload()
+
+
+@app.get("/", include_in_schema=False)
+async def root():
+    """Serve the bundled frontend in production, or API health locally."""
+    if INDEX_FILE.exists():
+        return FileResponse(INDEX_FILE)
+    return await _health_payload()
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def frontend_fallback(full_path: str):
+    """Serve Vite assets and keep SPA refreshes working when bundled."""
+    if full_path.startswith(("api/", "docs", "redoc", "openapi.json")):
+        raise HTTPException(status_code=404, detail="Not found")
+    if not INDEX_FILE.exists():
+        raise HTTPException(status_code=404, detail="Frontend build not found")
+
+    requested = (STATIC_DIR / full_path).resolve()
+    if STATIC_DIR.resolve() in requested.parents and requested.is_file():
+        return FileResponse(requested)
+    return FileResponse(INDEX_FILE)
 
 
 @app.exception_handler(Exception)

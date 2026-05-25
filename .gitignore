@@ -82,9 +82,6 @@ htmlcov/
 # Redis
 dump.rdb
 
-# Docker
-.dockerignore
-
 # Temporary files
 .pdf_pages/
 *.tmp
@@ -99,5 +96,4 @@ dump.rdb
 *.sqlite3
 
 # Misc
-.env.example
 local_settings.py
